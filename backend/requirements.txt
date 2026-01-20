@@ -1,0 +1,59 @@
+# FastAPI and core dependencies
+fastapi
+uvicorn[standard]
+pydantic
+python-multipart
+
+# Database
+sqlalchemy
+psycopg2-binary
+alembic
+
+# Authentication
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+
+# Background tasks
+celery
+redis
+
+# Web scraping and data collection
+requests
+beautifulsoup4
+scrapy
+selenium
+scholarly
+aiohttp
+lxml
+html5lib
+free-proxy
+
+# Data processing
+pandas
+numpy
+
+# Export functionality
+reportlab
+openpyxl
+xlsxwriter
+
+# Development and testing
+pytest
+pytest-asyncio
+httpx
+
+# Configuration
+python-decouple
+
+# WebSocket support
+websockets
+
+# Email and notifications
+fastapi-mail
+
+# File handling
+aiofiles
+
+# Validation and serialization
+pydantic-settings

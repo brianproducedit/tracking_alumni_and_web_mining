@@ -1,0 +1,723 @@
+import React, { useState } from 'react';
+import {
+  Box,
+  Card,
+  CardContent,
+  Typography,
+  TextField,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
+  Button,
+  Chip,
+  Stack,
+  Alert,
+  Snackbar,
+  IconButton,
+  Tooltip,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Grid,
+  Paper,
+} from '@mui/material';
+import {
+  Search as SearchIcon,
+  Refresh as RefreshIcon,
+  FilterList as FilterIcon,
+  Download as DownloadIcon,
+  Visibility as ViewIcon,
+  Delete as DeleteIcon,
+  Assessment as StatsIcon,
+  Person as PersonIcon,
+  CheckCircle as SuccessIcon,
+  Error as ErrorIcon,
+  Info as InfoIcon,
+} from '@mui/icons-material';
+import { DataGrid } from '@mui/x-data-grid';
+import type { GridColDef } from '@mui/x-data-grid';
+import { useQuery, useMutation } from '@tanstack/react-query';
+import { format, parseISO } from 'date-fns';
+
+import { auditService } from '../../services/auditService';
+import type { AuditLog, AuditLogFilter, AuditLogsPaginatedResponse } from '../../services/auditService';
+
+const AuditLogs: React.FC = () => {
+  // State management
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [filters, setFilters] = useState<AuditLogFilter>({});
+  const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
+  const [detailDialogOpen, setDetailDialogOpen] = useState(false);
+  const [statsDialogOpen, setStatsDialogOpen] = useState(false);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' });
+
+  // Form state for filters
+  const [filterForm, setFilterForm] = useState({
+    username: '',
+    action: '',
+    resource_type: '',
+    success: '',
+    start_date: '',
+    end_date: '',
+    search: '',
+  });
+
+  // Fetch audit logs
+  const { data: auditData, isLoading, refetch } = useQuery<AuditLogsPaginatedResponse>({
+    queryKey: ['auditLogs', page, pageSize, filters],
+    queryFn: () => auditService.getAuditLogs(page, pageSize, filters),
+    placeholderData: (previousData) => previousData,
+  });
+
+  // Fetch available actions for filter dropdown
+  const { data: availableActions } = useQuery({
+    queryKey: ['availableActions'],
+    queryFn: auditService.getAvailableActions,
+  });
+
+  // Fetch audit statistics
+  const { data: stats, isLoading: statsLoading } = useQuery({
+    queryKey: ['auditStats'],
+    queryFn: () => auditService.getAuditStatistics(30),
+    enabled: statsDialogOpen,
+  });
+
+  // Export mutation
+  const exportMutation = useMutation({
+    mutationFn: ({ format }: { format: 'csv' | 'json' }) => 
+      auditService.exportAuditLogs(format, filters),
+    onSuccess: (data) => {
+      setSnackbar({ 
+        open: true, 
+        message: data.message || 'Export initiated successfully', 
+        severity: 'success' 
+      });
+    },
+    onError: (error: any) => {
+      setSnackbar({ 
+        open: true, 
+        message: error.response?.data?.detail || 'Export failed', 
+        severity: 'error' 
+      });
+    },
+  });
+
+  // Action type mapping for display
+  const actionTypeMapping: Record<string, { label: string; color: string; icon: React.ReactElement }> = {
+    login: { label: 'Login', color: '#4caf50', icon: <PersonIcon fontSize="small" /> },
+    logout: { label: 'Logout', color: '#ff9800', icon: <PersonIcon fontSize="small" /> },
+    login_failed: { label: 'Login Failed', color: '#f44336', icon: <ErrorIcon fontSize="small" /> },
+    user_create: { label: 'User Created', color: '#2196f3', icon: <PersonIcon fontSize="small" /> },
+    user_update: { label: 'User Updated', color: '#ff9800', icon: <PersonIcon fontSize="small" /> },
+    user_delete: { label: 'User Deleted', color: '#f44336', icon: <PersonIcon fontSize="small" /> },
+    user_permanent_delete: { label: 'User Permanently Deleted', color: '#d32f2f', icon: <DeleteIcon fontSize="small" /> },
+    bulk_user_deactivate: { label: 'Bulk Deactivate', color: '#ff5722', icon: <PersonIcon fontSize="small" /> },
+    bulk_user_delete: { label: 'Bulk Delete', color: '#f44336', icon: <DeleteIcon fontSize="small" /> },
+    bulk_user_permanent_delete: { label: 'Bulk Permanent Delete', color: '#d32f2f', icon: <DeleteIcon fontSize="small" /> },
+    bulk_user_role_change: { label: 'Bulk Role Change', color: '#9c27b0', icon: <PersonIcon fontSize="small" /> },
+    api_access: { label: 'API Access', color: '#607d8b', icon: <InfoIcon fontSize="small" /> },
+  };
+
+  // Apply filters
+  const handleApplyFilters = () => {
+    const newFilters: Partial<AuditLogFilter> = {};
+    
+    Object.entries(filterForm).forEach(([key, value]) => {
+      if (value && value.trim()) {
+        if (key === 'success') {
+          (newFilters as any)[key] = value === 'true';
+        } else {
+          (newFilters as any)[key] = value;
+        }
+      }
+    });
+    
+    setFilters(newFilters as AuditLogFilter);
+    setPage(1);
+  };
+
+  // Clear filters
+  const handleClearFilters = () => {
+    setFilterForm({
+      username: '',
+      action: '',
+      resource_type: '',
+      success: '',
+      start_date: '',
+      end_date: '',
+      search: '',
+    });
+    setFilters({});
+    setPage(1);
+  };
+
+  // View log details
+  const handleViewDetails = (log: AuditLog) => {
+    setSelectedLog(log);
+    setDetailDialogOpen(true);
+  };
+
+  // Format timestamp
+  const formatTimestamp = (timestamp: string) => {
+    try {
+      return format(parseISO(timestamp), 'yyyy-MM-dd HH:mm:ss');
+    } catch {
+      return timestamp;
+    }
+  };
+
+  // DataGrid columns
+  const columns: GridColDef[] = [
+    {
+      field: 'timestamp',
+      headerName: 'Timestamp',
+      width: 160,
+      renderCell: (params) => (
+        <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+          {formatTimestamp(params.value)}
+        </Typography>
+      ),
+    },
+    {
+      field: 'username',
+      headerName: 'User',
+      width: 150,
+      renderCell: (params) => (
+        <Box display="flex" alignItems="center" gap={1}>
+          <PersonIcon fontSize="small" color="action" />
+          <Typography variant="body2">
+            {params.value || 'System'}
+          </Typography>
+        </Box>
+      ),
+    },
+    {
+      field: 'action',
+      headerName: 'Action',
+      width: 200,
+      renderCell: (params) => {
+        const actionInfo = actionTypeMapping[params.value] || { 
+          label: params.value, 
+          color: '#666', 
+          icon: <InfoIcon fontSize="small" /> 
+        };
+        
+        return (
+          <Chip
+            icon={actionInfo.icon}
+            label={actionInfo.label}
+            size="small"
+            sx={{
+              backgroundColor: `${actionInfo.color}20`,
+              color: actionInfo.color,
+              fontWeight: 500,
+            }}
+          />
+        );
+      },
+    },
+    {
+      field: 'resource_type',
+      headerName: 'Resource',
+      width: 120,
+      renderCell: (params) => (
+        <Typography variant="body2" color="text.secondary">
+          {params.value || '-'}
+        </Typography>
+      ),
+    },
+    {
+      field: 'success',
+      headerName: 'Status',
+      width: 100,
+      renderCell: (params) => (
+        <Chip
+          icon={params.value ? <SuccessIcon fontSize="small" /> : <ErrorIcon fontSize="small" />}
+          label={params.value ? 'Success' : 'Failed'}
+          size="small"
+          color={params.value ? 'success' : 'error'}
+          variant="outlined"
+        />
+      ),
+    },
+    {
+      field: 'ip_address',
+      headerName: 'IP Address',
+      width: 130,
+      renderCell: (params) => (
+        <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+          {params.value || '-'}
+        </Typography>
+      ),
+    },
+    {
+      field: 'description',
+      headerName: 'Description',
+      width: 300,
+      renderCell: (params) => (
+        <Typography variant="body2" noWrap>
+          {params.value || '-'}
+        </Typography>
+      ),
+    },
+    {
+      field: 'actions',
+      headerName: 'Actions',
+      width: 100,
+      sortable: false,
+      renderCell: (params) => (
+        <Tooltip title="View Details">
+          <IconButton
+            size="small"
+            onClick={() => handleViewDetails(params.row)}
+          >
+            <ViewIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      ),
+    },
+  ];
+
+  return (
+    <Box sx={{ p: 3 }}>
+      <Typography variant="h4" gutterBottom fontWeight={600}>
+        Audit Logs
+      </Typography>
+      <Typography variant="body1" color="text.secondary" gutterBottom>
+        Monitor and track all system activities and user actions
+      </Typography>
+
+      {/* Filters */}
+      <Card sx={{ mb: 3 }}>
+        <CardContent>
+          <Typography variant="h6" gutterBottom>
+            Filters
+          </Typography>
+          
+          <Grid container spacing={2}>
+            <Grid item xs={12} sm={6} md={3}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Username"
+                value={filterForm.username}
+                onChange={(e) => setFilterForm({ ...filterForm, username: e.target.value })}
+              />
+            </Grid>
+            
+            <Grid item xs={12} sm={6} md={3}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Action</InputLabel>
+                <Select
+                  value={filterForm.action}
+                  label="Action"
+                  onChange={(e) => setFilterForm({ ...filterForm, action: e.target.value })}
+                >
+                  <MenuItem value="">All Actions</MenuItem>
+                  {availableActions?.actions.map(action => (
+                    <MenuItem key={action} value={action}>
+                      {actionTypeMapping[action]?.label || action}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            
+            <Grid item xs={12} sm={6} md={3}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Resource Type</InputLabel>
+                <Select
+                  value={filterForm.resource_type}
+                  label="Resource Type"
+                  onChange={(e) => setFilterForm({ ...filterForm, resource_type: e.target.value })}
+                >
+                  <MenuItem value="">All Resources</MenuItem>
+                  {availableActions?.resource_types.map(type => (
+                    <MenuItem key={type} value={type}>
+                      {type}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            
+            <Grid item xs={12} sm={6} md={3}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Status</InputLabel>
+                <Select
+                  value={filterForm.success}
+                  label="Status"
+                  onChange={(e) => setFilterForm({ ...filterForm, success: e.target.value })}
+                >
+                  <MenuItem value="">All</MenuItem>
+                  <MenuItem value="true">Success</MenuItem>
+                  <MenuItem value="false">Failed</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            
+            <Grid item xs={12} sm={6} md={3}>
+              <TextField
+                fullWidth
+                size="small"
+                type="datetime-local"
+                label="Start Date"
+                value={filterForm.start_date}
+                onChange={(e) => setFilterForm({ ...filterForm, start_date: e.target.value })}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Grid>
+            
+            <Grid item xs={12} sm={6} md={3}>
+              <TextField
+                fullWidth
+                size="small"
+                type="datetime-local"
+                label="End Date"
+                value={filterForm.end_date}
+                onChange={(e) => setFilterForm({ ...filterForm, end_date: e.target.value })}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Grid>
+            
+            <Grid item xs={12} sm={6} md={6}>
+              <TextField
+                fullWidth
+                size="small"
+                label="Search"
+                placeholder="Search in descriptions, usernames, or actions"
+                value={filterForm.search}
+                onChange={(e) => setFilterForm({ ...filterForm, search: e.target.value })}
+                slotProps={{
+                  input: {
+                    startAdornment: <SearchIcon sx={{ color: 'text.secondary', mr: 1 }} />,
+                  }
+                }}
+              />
+            </Grid>
+          </Grid>
+          
+          <Stack direction="row" spacing={2} sx={{ mt: 2 }}>
+            <Button
+              variant="contained"
+              startIcon={<FilterIcon />}
+              onClick={handleApplyFilters}
+            >
+              Apply Filters
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={handleClearFilters}
+            >
+              Clear Filters
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              onClick={() => refetch()}
+            >
+              Refresh
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<StatsIcon />}
+              onClick={() => setStatsDialogOpen(true)}
+            >
+              Statistics
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<DownloadIcon />}
+              onClick={() => exportMutation.mutate({ format: 'csv' })}
+              disabled={exportMutation.isPending}
+            >
+              Export CSV
+            </Button>
+          </Stack>
+        </CardContent>
+      </Card>
+
+      {/* Data Grid */}
+      <Card>
+        <CardContent sx={{ p: 0 }}>
+          <DataGrid
+            rows={auditData?.items || []}
+            columns={columns}
+            loading={isLoading}
+            pagination
+            paginationModel={{ page: page - 1, pageSize }}
+            onPaginationModelChange={(model) => {
+              setPage(model.page + 1);
+              setPageSize(model.pageSize);
+            }}
+            pageSizeOptions={[25, 50, 100]}
+            rowCount={auditData?.total || 0}
+            paginationMode="server"
+            disableRowSelectionOnClick
+            sx={{
+              border: 'none',
+              '& .MuiDataGrid-columnHeaders': {
+                backgroundColor: '#f8fafc',
+                borderBottom: '1px solid #e2e8f0',
+              },
+              '& .MuiDataGrid-cell': {
+                borderBottom: '1px solid #f1f5f9',
+              },
+              '& .MuiDataGrid-row:hover': {
+                backgroundColor: '#f8fafc',
+              },
+              minHeight: 600,
+            }}
+          />
+        </CardContent>
+      </Card>
+
+      {/* Detail Dialog */}
+      <Dialog 
+        open={detailDialogOpen} 
+        onClose={() => setDetailDialogOpen(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>
+          Audit Log Details
+        </DialogTitle>
+        <DialogContent>
+          {selectedLog && (
+            <Box sx={{ mt: 1 }}>
+              <Grid container spacing={2}>
+                <Grid xs={12} sm={6}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    Timestamp
+                  </Typography>
+                  <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                    {formatTimestamp(selectedLog.timestamp)}
+                  </Typography>
+                </Grid>
+                
+                <Grid xs={12} sm={6}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    User
+                  </Typography>
+                  <Typography variant="body2">
+                    {selectedLog.username || 'System'} ({selectedLog.user_role || 'N/A'})
+                  </Typography>
+                </Grid>
+                
+                <Grid xs={12} sm={6}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    Action
+                  </Typography>
+                  <Typography variant="body2">
+                    {actionTypeMapping[selectedLog.action]?.label || selectedLog.action}
+                  </Typography>
+                </Grid>
+                
+                <Grid xs={12} sm={6}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    Resource
+                  </Typography>
+                  <Typography variant="body2">
+                    {selectedLog.resource_type || 'N/A'} 
+                    {selectedLog.resource_id && ` (${selectedLog.resource_id})`}
+                  </Typography>
+                </Grid>
+                
+                <Grid xs={12}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    Description
+                  </Typography>
+                  <Typography variant="body2">
+                    {selectedLog.description || 'No description'}
+                  </Typography>
+                </Grid>
+                
+                {selectedLog.old_values && (
+                  <Grid xs={12}>
+                    <Typography variant="subtitle2" color="text.secondary">
+                      Previous Values
+                    </Typography>
+                    <Paper sx={{ p: 2, backgroundColor: '#f5f5f5' }}>
+                      <pre style={{ margin: 0, fontSize: '12px', overflow: 'auto' }}>
+                        {JSON.stringify(selectedLog.old_values, null, 2)}
+                      </pre>
+                    </Paper>
+                  </Grid>
+                )}
+                
+                {selectedLog.new_values && (
+                  <Grid xs={12}>
+                    <Typography variant="subtitle2" color="text.secondary">
+                      New Values
+                    </Typography>
+                    <Paper sx={{ p: 2, backgroundColor: '#f5f5f5' }}>
+                      <pre style={{ margin: 0, fontSize: '12px', overflow: 'auto' }}>
+                        {JSON.stringify(selectedLog.new_values, null, 2)}
+                      </pre>
+                    </Paper>
+                  </Grid>
+                )}
+                
+                <Grid xs={12} sm={6}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    IP Address
+                  </Typography>
+                  <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                    {selectedLog.ip_address || 'N/A'}
+                  </Typography>
+                </Grid>
+                
+                <Grid xs={12} sm={6}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    Status
+                  </Typography>
+                  <Chip
+                    icon={selectedLog.success ? <SuccessIcon fontSize="small" /> : <ErrorIcon fontSize="small" />}
+                    label={selectedLog.success ? 'Success' : 'Failed'}
+                    size="small"
+                    color={selectedLog.success ? 'success' : 'error'}
+                    variant="outlined"
+                  />
+                </Grid>
+                
+                {selectedLog.error_message && (
+                  <Grid xs={12}>
+                    <Typography variant="subtitle2" color="text.secondary">
+                      Error Message
+                    </Typography>
+                    <Alert severity="error" sx={{ mt: 1 }}>
+                      {selectedLog.error_message}
+                    </Alert>
+                  </Grid>
+                )}
+              </Grid>
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDetailDialogOpen(false)}>
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Statistics Dialog */}
+      <Dialog 
+        open={statsDialogOpen} 
+        onClose={() => setStatsDialogOpen(false)}
+        maxWidth="lg"
+        fullWidth
+      >
+        <DialogTitle>
+          Audit Statistics (Last 30 Days)
+        </DialogTitle>
+        <DialogContent>
+          {statsLoading ? (
+            <Typography>Loading statistics...</Typography>
+          ) : stats && (
+            <Grid container spacing={3}>
+              <Grid xs={12} sm={6} md={3}>
+                <Paper sx={{ p: 2, textAlign: 'center' }}>
+                  <Typography variant="h4" color="primary">
+                    {stats.total_actions}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Total Actions
+                  </Typography>
+                </Paper>
+              </Grid>
+              
+              <Grid xs={12} sm={6} md={3}>
+                <Paper sx={{ p: 2, textAlign: 'center' }}>
+                  <Typography variant="h4" color="success.main">
+                    {stats.success_stats.find(s => s.success)?.count || 0}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Successful Actions
+                  </Typography>
+                </Paper>
+              </Grid>
+              
+              <Grid xs={12} sm={6} md={3}>
+                <Paper sx={{ p: 2, textAlign: 'center' }}>
+                  <Typography variant="h4" color="error.main">
+                    {stats.success_stats.find(s => !s.success)?.count || 0}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Failed Actions
+                  </Typography>
+                </Paper>
+              </Grid>
+              
+              <Grid xs={12} sm={6} md={3}>
+                <Paper sx={{ p: 2, textAlign: 'center' }}>
+                  <Typography variant="h4" color="info.main">
+                    {stats.actions_by_user.length}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Active Users
+                  </Typography>
+                </Paper>
+              </Grid>
+              
+              {/* Top Actions */}
+              <Grid xs={12} md={6}>
+                <Typography variant="h6" gutterBottom>
+                  Top Actions
+                </Typography>
+                <Stack spacing={1}>
+                  {stats.actions_by_type.slice(0, 5).map((action) => (
+                    <Box key={action.action} display="flex" justifyContent="space-between" alignItems="center">
+                      <Typography variant="body2">
+                        {actionTypeMapping[action.action]?.label || action.action}
+                      </Typography>
+                      <Chip label={action.count} size="small" />
+                    </Box>
+                  ))}
+                </Stack>
+              </Grid>
+              
+              {/* Top Users */}
+              <Grid xs={12} md={6}>
+                <Typography variant="h6" gutterBottom>
+                  Most Active Users
+                </Typography>
+                <Stack spacing={1}>
+                  {stats.actions_by_user.slice(0, 5).map((user) => (
+                    <Box key={user.username} display="flex" justifyContent="space-between" alignItems="center">
+                      <Typography variant="body2">
+                        {user.username}
+                      </Typography>
+                      <Chip label={user.count} size="small" />
+                    </Box>
+                  ))}
+                </Stack>
+              </Grid>
+            </Grid>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setStatsDialogOpen(false)}>
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Snackbar */}
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={6000}
+        onClose={() => setSnackbar({ ...snackbar, open: false })}
+      >
+        <Alert severity={snackbar.severity} onClose={() => setSnackbar({ ...snackbar, open: false })}>
+          {snackbar.message}
+        </Alert>
+      </Snackbar>
+    </Box>
+  );
+};
+
+export default AuditLogs;
